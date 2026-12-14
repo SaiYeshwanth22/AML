@@ -1,0 +1,678 @@
+EXP 1
+Lasso (L1), Ridge (L2), and ElasticNet regularization
+
+import pandas as pd
+import matplotlib.pyplot as plt
+
+from sklearn.model_selection import train_test_split
+from sklearn.preprocessing import StandardScaler, OneHotEncoder
+from sklearn.compose import ColumnTransformer
+from sklearn.linear_model import LinearRegression, Ridge, Lasso, ElasticNet
+from sklearn.metrics import mean_squared_error, r2_score
+
+d = pd.read_csv("housing.csv").dropna()
+
+X = d.drop("median_house_value", axis=1)
+y = d["median_house_value"]
+
+num = ["longitude", "latitude", "housing_median_age",
+       "total_rooms", "total_bedrooms", "population",
+       "households", "median_income"]
+
+cat = ["ocean_proximity"]
+
+pre = ColumnTransformer([
+    ("num", StandardScaler(), num),
+    ("cat", OneHotEncoder(handle_unknown="ignore"), cat)
+])
+
+Xtr, Xte, ytr, yte = train_test_split(
+    X, y, test_size=0.2, random_state=42
+)
+
+Xtr = pre.fit_transform(Xtr)
+Xte = pre.transform(Xte)
+
+models = {
+    "LinearRegression": LinearRegression(),
+    "Ridge": Ridge(alpha=1),
+    "Lasso": Lasso(alpha=100),
+    "ElasticNet": ElasticNet(alpha=100, l1_ratio=0.5)
+}
+
+coef = {}
+
+for name, model in models.items():
+    model.fit(Xtr, ytr)
+    pred = model.predict(Xte)
+
+    print("\n", name)
+    print("MSE:", round(mean_squared_error(yte, pred), 2))
+    print("R2 Score:", round(r2_score(yte, pred), 4))
+    print("Nonzero Coefficients:",
+          (model.coef_ != 0).sum(), "/", len(model.coef_))
+
+    coef[name] = model.coef_
+
+plt.figure(figsize=(12, 6))
+
+for name, c in coef.items():
+    plt.plot(c, marker="o", label=name)
+
+plt.xlabel("Feature Index")
+plt.ylabel("Coefficient Value")
+plt.title("Regression Coefficient Comparison")
+plt.legend()
+plt.grid(True)
+plt.show()
+
+
+
+EXP 2
+Train SVM classifiers:  linear, polynomial, and RBF
+
+import time
+import numpy as np
+import pandas as pd
+import matplotlib.pyplot as plt
+
+from sklearn.svm import SVC
+from sklearn.preprocessing import StandardScaler, LabelEncoder
+from sklearn.model_selection import train_test_split
+from sklearn.metrics import accuracy_score, confusion_matrix
+
+d = pd.read_csv("iris.csv")
+
+d = d[d["Species"].isin(["Iris-setosa", "Iris-versicolor"])]
+
+X = d[["SepalLengthCm", "SepalWidthCm"]].values
+y = LabelEncoder().fit_transform(d["Species"])
+
+Xtr, Xte, ytr, yte = train_test_split(
+    X, y, test_size=0.3, random_state=42, stratify=y
+)
+
+sc = StandardScaler()
+Xtr = sc.fit_transform(Xtr)
+Xte = sc.transform(Xte)
+
+kernels = ["linear", "poly", "rbf"]
+models = {}
+
+for k in kernels:
+    m = SVC(kernel=k, degree=3, gamma="scale", random_state=42)
+
+    t = time.time()
+    m.fit(Xtr, ytr)
+    t = time.time() - t
+
+    pred = m.predict(Xte)
+
+    print("\nKernel:", k)
+    print("Training time: {:.6f} sec".format(t))
+    print("Accuracy: {:.4f}".format(accuracy_score(yte, pred)))
+    print("Confusion Matrix:\n", confusion_matrix(yte, pred))
+
+    models[k] = m
+
+
+def plot_boundary(X, y, m, title):
+    h = 0.02
+
+    a, b = X[:, 0].min()-1, X[:, 0].max()+1
+    c, d = X[:, 1].min()-1, X[:, 1].max()+1
+
+    xx, yy = np.meshgrid(
+        np.arange(a, b, h),
+        np.arange(c, d, h)
+    )
+
+    z = m.predict(
+        np.c_[xx.ravel(), yy.ravel()]
+    ).reshape(xx.shape)
+
+    plt.contourf(xx, yy, z, alpha=0.3, cmap=plt.cm.Set1)
+
+    s = plt.scatter(
+        X[:, 0], X[:, 1], c=y,
+        edgecolors="k", cmap=plt.cm.Set1
+    )
+
+    plt.title(title)
+    plt.xlabel("Sepal Length (scaled)")
+    plt.ylabel("Sepal Width (scaled)")
+    plt.legend(*s.legend_elements(), title="Classes")
+    plt.show()
+
+
+for k in kernels:
+    plot_boundary(
+        Xte, yte, models[k],
+        "SVM with " + k + " Kernel Decision Boundary"
+    )
+
+
+
+EXP - 3
+stacking ensemble model and cross-validate
+
+import pandas as pd
+import numpy as np
+
+from sklearn.model_selection import cross_val_score, StratifiedKFold
+from sklearn.preprocessing import StandardScaler, LabelEncoder
+from sklearn.pipeline import make_pipeline
+from sklearn.linear_model import LogisticRegression
+from sklearn.neighbors import KNeighborsClassifier
+from sklearn.tree import DecisionTreeClassifier
+from sklearn.svm import SVC
+from sklearn.naive_bayes import GaussianNB
+from sklearn.ensemble import StackingClassifier
+
+d = pd.read_csv("breast-cancer.csv")
+
+d = d.drop(columns=["id"], errors="ignore")
+d = d.loc[:, ~d.columns.str.contains("^Unnamed")]
+
+X = d.drop("diagnosis", axis=1)
+y = LabelEncoder().fit_transform(d["diagnosis"])
+
+models = [
+    ("lr", make_pipeline(StandardScaler(),
+                         LogisticRegression(max_iter=1000))),
+    ("knn", make_pipeline(StandardScaler(),
+                          KNeighborsClassifier())),
+    ("cart", DecisionTreeClassifier(random_state=42)),
+    ("svm", make_pipeline(StandardScaler(),
+                          SVC(kernel="linear"))),
+    ("nb", GaussianNB())
+]
+
+stack = StackingClassifier(
+    estimators=models,
+    final_estimator=LogisticRegression(max_iter=1000),
+    cv=3, n_jobs=-1
+)
+
+cv = StratifiedKFold(n_splits=5, shuffle=True, random_state=42)
+
+for name, model in models:
+    scores = cross_val_score(
+        model, X, y, cv=cv,
+        scoring="accuracy", n_jobs=-1
+    )
+
+    print(f"{name}: Mean Accuracy = {np.mean(scores):.4f} "
+          f"(+/- {np.std(scores):.4f})")
+
+
+
+EXP 4
+hyperparameter tuning on Decision Tree Model
+
+import numpy as np
+import pandas as pd
+import matplotlib.pyplot as plt
+from sklearn.tree import DecisionTreeClassifier
+from sklearn.model_selection import GridSearchCV, validation_curve
+
+d = pd.read_csv("iris.csv")
+
+X = d[["SepalLengthCm", "SepalWidthCm",
+       "PetalLengthCm", "PetalWidthCm"]]
+y = d["Species"]
+
+params = {
+    "max_depth": [None, 2, 3, 4, 5, 6, 7, 8],
+    "min_samples_split": [2, 4, 6, 8, 10]
+}
+
+m = DecisionTreeClassifier(random_state=42)
+g = GridSearchCV(m, params, cv=5, scoring="accuracy")
+g.fit(X, y)
+
+print("Best parameters:", g.best_params_)
+print("Best CV accuracy:", g.best_score_)
+
+r = np.arange(1, 15)
+
+tr, va = validation_curve(
+    DecisionTreeClassifier(
+        min_samples_split=g.best_params_["min_samples_split"],
+        random_state=42
+    ),
+    X, y, param_name="max_depth",
+    param_range=r, cv=5, scoring="accuracy"
+)
+
+plt.plot(r, tr.mean(axis=1), marker="o", label="Training Score")
+plt.plot(r, va.mean(axis=1), marker="o", label="Cross-Validation Score")
+plt.title("Validation Curve for Decision Tree")
+plt.xlabel("Maximum Depth (max_depth)")
+plt.ylabel("Accuracy")
+plt.xticks(r)
+plt.grid(True)
+plt.legend()
+plt.show()
+
+
+
+EXP 5
+Hidden Markov Model (HMM)
+
+pip install hmmlearn seaborn
+import numpy as np
+import matplotlib.pyplot as plt
+import seaborn as sns
+from hmmlearn import hmm
+from sklearn.metrics import accuracy_score
+
+states = ["Rainy", "Sunny"]
+obs = ["walk", "shop", "clean"]
+
+seq = ["walk", "shop", "clean", "clean", "walk", "walk", "shop"]
+actual = ["Sunny", "Rainy", "Rainy", "Rainy",
+          "Sunny", "Sunny", "Rainy"]
+
+om = {x: i for i, x in enumerate(obs)}
+sm = {x: i for i, x in enumerate(states)}
+
+X = np.array([om[x] for x in seq]).reshape(-1, 1)
+y = np.array([sm[x] for x in actual])
+
+start = np.array([0.6, 0.4])
+trans = np.array([[0.7, 0.3],
+                  [0.4, 0.6]])
+emit = np.array([[0.1, 0.4, 0.5],
+                 [0.6, 0.3, 0.1]])
+
+m = hmm.CategoricalHMM(n_components=2, init_params="")
+m.startprob_ = start
+m.transmat_ = trans
+m.emissionprob_ = emit
+
+logp, pred = m.decode(X, algorithm="viterbi")
+names = [states[i] for i in pred]
+
+print("Predicted states:", names)
+print("Actual states:", actual)
+print("Accuracy:", round(accuracy_score(y, pred), 2))
+print("Log probability:", round(logp, 2))
+
+def plot(a, rows, cols, title):
+    sns.heatmap(a, annot=True, fmt=".2f",
+                xticklabels=cols, yticklabels=rows,
+                cmap="Blues")
+    plt.title(title)
+    plt.xlabel("To")
+    plt.ylabel("From")
+    plt.show()
+
+plot(m.transmat_, states, states, "State Transition Probabilities")
+plot(m.emissionprob_, states, obs, "Emission Probabilities")
+
+
+EXP 6
+logging system using logging or mlflow
+
+pip install mlflow
+import logging
+import time
+import mlflow
+import mlflow.sklearn
+import matplotlib.pyplot as plt
+import pandas as pd
+
+from sklearn.datasets import load_diabetes
+from sklearn.linear_model import Ridge
+from sklearn.model_selection import train_test_split
+from sklearn.metrics import mean_squared_error, r2_score
+
+logging.basicConfig(
+    filename="training_log.log",
+    level=logging.INFO,
+    format="%(asctime)s - %(levelname)s - %(message)s"
+)
+
+data = load_diabetes()
+
+X_train, X_test, y_train, y_test = train_test_split(
+    data.data, data.target, test_size=0.2, random_state=42
+)
+
+alpha = 1.0
+
+mlflow.set_experiment("Ridge_Regression_Tracking")
+
+with mlflow.start_run():
+
+    start = time.time()
+
+    model = Ridge(alpha=alpha).fit(X_train, y_train)
+
+    y_pred = model.predict(X_test)
+
+    mse = mean_squared_error(y_test, y_pred)
+    r2 = r2_score(y_test, y_pred)
+
+    runtime = time.time() - start
+
+    mlflow.log_params({"alpha": alpha})
+
+    mlflow.log_metrics({
+        "mse": mse,
+        "r2_score": r2,
+        "runtime_seconds": runtime
+    })
+
+    mlflow.sklearn.log_model(model, name="model")
+
+    logging.info(
+        f"Alpha={alpha}, MSE={mse:.4f}, R2={r2:.4f}, Runtime={runtime:.2f}s"
+    )
+
+pd.DataFrame([{
+    "alpha": alpha,
+    "mse": mse,
+    "r2": r2,
+    "runtime_seconds": runtime
+}]).to_csv("training_results.csv", index=False)
+
+plt.bar(
+    ["MSE", "R2 Score"],
+    [mse, r2],
+    color=["red", "blue"]
+)
+
+plt.title("Model Performance")
+plt.ylabel("Score")
+plt.savefig("performance_plot.png")
+plt.show()
+
+print("Training complete. Logs saved.")
+
+
+EXP 7
+polynomial regression models
+
+import numpy as np
+import matplotlib.pyplot as plt
+from sklearn.preprocessing import PolynomialFeatures
+from sklearn.linear_model import LinearRegression
+from sklearn.metrics import mean_squared_error
+from sklearn.model_selection import train_test_split
+
+np.random.seed(42)
+X = np.random.rand(100, 1) * 6 - 3
+y = 0.5 * X**2 + X + 2 + np.random.randn(100, 1)
+
+Xtr, Xval, ytr, yval = train_test_split(
+    X, y, test_size=0.3, random_state=42
+)
+
+degrees = range(1, 16)
+tr_err, val_err = [], []
+
+for d in degrees:
+    p = PolynomialFeatures(degree=d, include_bias=False)
+    A = p.fit_transform(Xtr)
+    B = p.transform(Xval)
+
+    m = LinearRegression()
+    m.fit(A, ytr)
+
+    tr_err.append(mean_squared_error(ytr, m.predict(A)))
+    val_err.append(mean_squared_error(yval, m.predict(B)))
+
+plt.figure(figsize=(10, 6))
+plt.plot(degrees, tr_err, marker="o", label="Training Error")
+plt.plot(degrees, val_err, marker="o", label="Validation Error")
+plt.xlabel("Polynomial Degree")
+plt.ylabel("Mean Squared Error")
+plt.title("Bias-Variance Tradeoff")
+plt.legend()
+plt.grid(True)
+plt.show()
+
+best = np.argmin(val_err)
+print("Optimal model complexity: Degree", list(degrees)[best])
+print("Minimum validation error:", f"{val_err[best]:.4f}")
+
+
+
+EXP 8
+non-parametric Locally Weighted Regression algorithm
+
+
+import numpy as np
+import matplotlib.pyplot as plt
+
+def gaussian_kernel(x, x0, tau):
+    return np.exp(-np.sum((x - x0)**2, axis=1) / (2*tau**2))
+
+def locally_weighted_regression(X, y, x0, tau):
+    W = np.diag(gaussian_kernel(X, x0, tau))
+    theta = np.linalg.pinv(X.T @ W @ X) @ X.T @ W @ y
+    return x0 @ theta
+
+np.random.seed(42)
+X = np.linspace(-3, 3, 50)
+y = np.sin(X) + 0.3 * np.random.randn(50)
+
+X_mat = np.c_[np.ones(len(X)), X]
+X_test = np.linspace(-3, 3, 100)
+X_test_mat = np.c_[np.ones(len(X_test)), X_test]
+
+tau = 0.5
+y_pred = np.array([locally_weighted_regression(X_mat, y, x, tau)
+                   for x in X_test_mat])
+
+plt.scatter(X, y, color='red', label='Training data')
+plt.plot(X_test, y_pred, color='blue', label=f'LWR (tau={tau})')
+plt.title("Locally Weighted Regression")
+plt.xlabel("X")
+plt.ylabel("y")
+plt.legend()
+plt.show()
+
+
+EXP 9
+Grid Search CV
+
+import pandas as pd
+import matplotlib.pyplot as plt
+import seaborn as sns
+from sklearn.preprocessing import LabelEncoder
+from sklearn.model_selection import train_test_split, GridSearchCV
+from sklearn.metrics import classification_report, confusion_matrix
+from sklearn.svm import SVC
+
+data = pd.read_csv("Iris.csv")
+
+X = data.drop(['Id', 'Species'], axis=1)
+y = LabelEncoder().fit_transform(data['Species'])
+
+xtrain, xtest, ytrain, ytest = train_test_split(
+    X, y, test_size=0.2, random_state=42)
+
+param_grid = [
+    {'kernel': ['linear'], 'C': [0.1, 1, 10, 100]},
+    {'kernel': ['poly'], 'C': [0.1, 1, 10], 'degree': [2, 3, 4]},
+    {'kernel': ['rbf'], 'C': [0.1, 1, 10],
+     'gamma': ['scale', 0.1, 0.01, 0.001]}
+]
+
+grid = GridSearchCV(SVC(), param_grid, cv=5,
+                    scoring='accuracy', verbose=2, n_jobs=-1)
+grid.fit(xtrain, ytrain)
+
+print("Best Parameters:", grid.best_params_)
+print("Best CV Accuracy:", grid.best_score_)
+
+y_pred = grid.best_estimator_.predict(xtest)
+print(classification_report(ytest, y_pred))
+
+cm = confusion_matrix(ytest, y_pred)
+print("Confusion Matrix:\n", cm)
+
+sns.heatmap(cm, annot=True, cmap="Blues", fmt='g')
+plt.xlabel("Predicted")
+plt.ylabel("Actual")
+plt.title("Confusion Matrix for Best SVM Model")
+plt.show()
+
+
+EXP 10
+XGBoost, LightGBM, CatBoost
+
+!pip install catboost
+
+import pandas as pd
+import numpy as np
+import matplotlib.pyplot as plt
+import time, os
+from sklearn.preprocessing import LabelEncoder
+from sklearn.model_selection import train_test_split, GridSearchCV
+from sklearn.metrics import accuracy_score
+from sklearn.ensemble import GradientBoostingClassifier
+import xgboost as xgb
+import lightgbm as lgb
+from catboost import CatBoostClassifier
+import kagglehub
+path = kagglehub.dataset_download("yasserh/breast-cancer-dataset")
+data = pd.read_csv(os.path.join(path, "breast-cancer.csv"))
+X = data.drop('diagnosis', axis=1)
+y = LabelEncoder().fit_transform(data['diagnosis'])
+
+X_train, X_test, y_train, y_test = train_test_split(
+    X, y, test_size=0.2, random_state=42)
+
+models = {
+    "GradientBoosting": GradientBoostingClassifier(random_state=42),
+    "XGBoost": xgb.XGBClassifier(eval_metric="logloss", random_state=42,
+                                 use_label_encoder=False),
+    "LightGBM": lgb.LGBMClassifier(random_state=42),
+    "CatBoost": CatBoostClassifier(verbose=0, random_state=42)
+}
+
+param_grids = {
+    "GradientBoosting": {"n_estimators": [50, 100], "max_depth": [3, 5]},
+    "XGBoost": {"n_estimators": [50, 100], "max_depth": [3, 5],
+                "learning_rate": [0.05, 0.1]},
+    "LightGBM": {"n_estimators": [50, 100], "max_depth": [3, 5],
+                 "learning_rate": [0.05, 0.1]},
+    "CatBoost": {"iterations": [50, 100], "depth": [3, 5],
+                 "learning_rate": [0.05, 0.1]}
+}
+
+results = []
+
+for name, model in models.items():
+    start = time.time()
+    grid = GridSearchCV(model, param_grids[name], cv=3,
+                        scoring="accuracy", n_jobs=-1)
+    grid.fit(X_train, y_train)
+
+    best_model = grid.best_estimator_
+    runtime = time.time() - start
+    acc = accuracy_score(y_test, best_model.predict(X_test))
+
+    print(f"\n{name}")
+    print("Best Params:", grid.best_params_)
+    print(f"Accuracy: {acc:.4f}")
+    print(f"Training Time: {runtime:.2f} seconds")
+
+    results.append((name, acc, runtime, best_model))
+
+plt.figure(figsize=(15, 5))
+
+for i, (name, _, _, model) in enumerate(results):
+    plt.subplot(1, 4, i+1)
+    imp = (model.get_feature_importance() if name == "CatBoost"
+           else model.feature_importances_)
+    idx = np.argsort(imp)[::-1][:10]
+    plt.bar(range(10), imp[idx])
+    plt.xticks(range(10), X.columns[idx], rotation=90)
+    plt.title(name + " Top Features")
+
+plt.tight_layout()
+plt.show()
+
+df = pd.DataFrame(results, columns=["Model", "Accuracy", "Train Time", "Estimator"])
+df = df.drop(columns="Estimator")
+print(df)
+
+plt.scatter(df["Train Time"], df["Accuracy"], s=100)
+
+for _, row in df.iterrows():
+    plt.text(row["Train Time"], row["Accuracy"], row["Model"],
+             fontsize=9, ha="right")
+
+plt.xlabel("Training Time (s)")
+plt.ylabel("Accuracy")
+plt.title("Runtime vs Accuracy")
+plt.grid(True)
+plt.show()
+
+
+EXP 11
+Gibbs Sampling 
+
+import numpy as np
+import matplotlib.pyplot as plt
+
+np.random.seed(42)
+mu_real, sigma_real, N = 5, 2, 100
+data = np.random.normal(mu_real, sigma_real, N)
+mu, sigma = 0, 1
+
+iters, mu_samples, sigma_samples = 2000, [], []
+
+for _ in range(iters):
+    mu = np.random.normal(np.mean(data), sigma / np.sqrt(N))
+    sigma = np.sqrt(1 / np.random.gamma(N/2, 2 / np.sum((data-mu)**2)))
+    mu_samples.append(mu)
+    sigma_samples.append(sigma)
+
+plt.subplot(2, 1, 1)
+plt.plot(mu_samples)
+plt.axhline(mu_real, color='r')
+plt.title("Mu Trace")
+
+plt.subplot(2, 1, 2)
+plt.plot(sigma_samples)
+plt.axhline(sigma_real, color='r')
+plt.title("Sigma Trace")
+
+plt.tight_layout()
+plt.show()
+
+print(f"Estimated mu: {np.mean(mu_samples):.2f}, sigma: {np.mean(sigma_samples):.2f}")
+
+
+
+EXP 12
+SHAP for interpretability
+
+import pandas as pd
+import shap
+from sklearn.ensemble import RandomForestClassifier
+from sklearn.preprocessing import LabelEncoder
+
+data = pd.read_csv("breast-cancer.csv")
+
+X = data.drop('diagnosis', axis=1)
+y = LabelEncoder().fit_transform(data['diagnosis'])
+
+model = RandomForestClassifier(random_state=0).fit(X, y)
+
+explainer = shap.TreeExplainer(model)
+shap_vals = explainer.shap_values(X)[1]
+
+importance = abs(shap_vals).mean(axis=0)
+
+for f, w in sorted(zip(X.columns, importance), key=lambda x: -x[1]):
+    print(f"{f}: {w:.4f}")
+
+
+
